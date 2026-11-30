@@ -20,9 +20,10 @@ export function indexByPid(list) {
 }
 
 // Razer declares its 90-byte control report as constant padding (Windows caps: feature
-// length 91, zero button/value caps). Chrome on Windows sizes reports from those caps,
-// sees none, and refuses with "This device does not support feature reports" before
-// anything is sent. Windows itself accepts the write (the CLI works). A page can't fix it.
+// length 91, zero button/value caps). Chrome on Windows only builds report descriptions
+// from described fields, so that interface is left with nothing but protected mouse input
+// and WebHID hides it; the page only ever gets an interface without the control report.
+// Windows itself accepts the write (the CLI works). A page can't fix it.
 const WINDOWS = /Windows/.test(navigator.userAgent);
 
 // Try each granted collection until one accepts every report; sendOne(dev, rep) does
