@@ -7,4 +7,5 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
+  server: { fs: { allow: ['..'] } },   // dev server may read ../devices/devices.json
 })

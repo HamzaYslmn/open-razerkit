@@ -10,7 +10,7 @@ import { store, persist } from "../lib/store.js";
 const DICTS = { en: EN, tr: TR };
 
 export const HTML_KEYS = new Set([
-  "unsupported", "s1Tip", "saveTip", "advHelp",
+  "unsupported", "saveTip", "advHelp", "blockedBody",
   "faqA1", "faqA2", "faqA3", "faqA4",
 ]);
 

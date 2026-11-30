@@ -12,11 +12,9 @@ body { background: #0c0e0f; }
 .fx { transition: background .12s, border-color .12s, color .12s, transform .1s; }
 .fx:hover { transform: translateY(-1px); }
 .fx:disabled { transform: none; }
+.fx-on { border-color: rgba(16,185,129,.7) !important; background: rgba(16,185,129,.12) !important;
+  color: #d1fae5; box-shadow: 0 0 0 1px rgba(16,185,129,.25), 0 4px 14px -6px rgba(16,185,129,.5); }
 select, input[type=text], input[type=number] { transition: border-color .12s, box-shadow .12s; }
-
-#picker { -webkit-appearance: none; appearance: none; border: none; padding: 0; background: transparent; }
-#picker::-webkit-color-swatch-wrapper { padding: 0; }
-#picker::-webkit-color-swatch { border: none; border-radius: 10px; }
 
 input[type=range] { -webkit-appearance: none; appearance: none; height: 8px; border-radius: 9999px; outline: none; }
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; height: 18px; width: 18px;
@@ -28,13 +26,13 @@ input[type=range]::-moz-range-thumb { height: 16px; width: 16px; border-radius: 
 
 .tip { position: relative; }
 .tip:hover .tip-body { opacity: 1; transform: translateY(0); pointer-events: auto; }
-.tip-body { position: absolute; bottom: 130%; left: 50%; transform: translate(-50%, 4px); opacity: 0;
+.tip-body { position: absolute; bottom: 130%; right: 0; transform: translateY(4px); opacity: 0;
   pointer-events: none; transition: .15s; width: 15rem; z-index: 40;
   background: #18181b; border: 1px solid rgba(255, 255, 255, .1); border-radius: .5rem; padding: .55rem .7rem;
   font-size: 11px; line-height: 1.4; color: #d4d4d8; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
 
 #sponsor { animation: sponsorIn .28s ease-out; }
-@keyframes sponsorIn { from { opacity: 0; transform: translateY(-10px) scale(.97) } to { opacity: 1; transform: none } }
+@keyframes sponsorIn { from { opacity: 0; transform: translateY(10px) scale(.97) } to { opacity: 1; transform: none } }
 
 .toast-in { animation: toastIn .3s ease-out; }
 @keyframes toastIn { from { opacity: 0; transform: translateX(12px) } to { opacity: 1; transform: none } }

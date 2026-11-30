@@ -1,11 +1,4 @@
-"""Linux HID transport: find Razer hidraw nodes and push feature reports.
-
-Pure stdlib (glob + fcntl ioctl) -- no external libraries. Sends the Razer control
-protocol as a HID feature report via HIDIOCSFEATURE on /dev/hidraw*.
-
-Needs write access to /dev/hidraw* -> run with sudo, or install a udev rule:
-  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", MODE="0660", TAG+="uaccess"
-"""
+"""Linux hidraw transport (HIDIOCSFEATURE ioctl). Needs a 1532 udev rule or root."""
 
 import glob
 import os

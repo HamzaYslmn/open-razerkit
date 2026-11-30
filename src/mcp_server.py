@@ -1,10 +1,4 @@
-"""Dep-free MCP server exposing RazerKit device control over stdio (JSON-RPC 2.0).
-
-Lets Claude / AI agents change the mouse color, run effects, and read the
-polling rate. Pure standard library -- no `mcp` package, no dependencies.
-
-Run (stdio transport):  uv run python src/mcp_server.py
-"""
+"""Stdlib MCP server (JSON-RPC 2.0 over stdio). Never print() here: stdout is the protocol."""
 
 import json
 import sys

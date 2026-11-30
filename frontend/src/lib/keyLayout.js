@@ -1,6 +1,6 @@
 // Physical keyboard layout for standard full-size Razer boards (BlackWidow /
-// Chroma class, LED matrix 6x22). Coords (r, c) are from openrazer's KEY_MAPPING
-// (daemon/openrazer_daemon/keyboard.py). w = width units (default 1); gap = blank
+// Chroma class, LED matrix 6x22). Coords (r, c) are LED matrix cells.
+// w = width units (default 1); gap = blank
 // units before the key. Fn-layer/media aliases that reuse F-key cells are omitted.
 export const KEYBOARD_6x22 = {
   rows: 6, cols: 22,

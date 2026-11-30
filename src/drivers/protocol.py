@@ -1,20 +1,21 @@
-"""Razer USB-HID protocol: build reports that set a color, run an on-device effect,
-set brightness, or query device state (battery / firmware / serial / DPI / polling).
-
-Platform independent -- the transport lives in `transport`. `build(method, action,
-rgb, txn, led, store)` returns the report sequence for one lighting action; `store=True`
-(VARSTORE) asks the device to keep the setting in its onboard memory, `store=False`
-(NOSTORE) is volatile. Opcodes verified against openrazer master (razerchromacommon.c).
-"""
+"""Razer USB-HID report builders. store=True = VARSTORE (onboard memory)."""
 
 # LED ids / flags
-ZERO_LED, SCROLL_WHEEL_LED, LOGO_LED, BACKLIGHT_LED = 0x00, 0x01, 0x04, 0x05
+LOGO_LED, BACKLIGHT_LED = 0x04, 0x05
 VARSTORE, NOSTORE, ON, OFF = 0x01, 0x00, 0x01, 0x00
 
-ACTIONS = ("static", "off", "spectrum", "breathing", "wave", "reactive", "starlight")
 METHODS = ("ext_static", "std_static", "custom", "logo")
 
-WAVE_SPEED = 0x28          # ponytail: openrazer's default wave speed; lower = faster
+WAVE_SPEED = 0x28          # ponytail: default wave speed; lower = faster
+# UI speed 1 slow / 2 medium / 3 fast -> wire byte (lower = faster). 0x14/0x50 are
+# guesses around the 0x28 default. spectrum/breathing timing is firmware-fixed.
+_SPEED_BYTES = {"wave": (0x50, WAVE_SPEED, 0x14), "reactive": (3, 2, 1), "starlight": (3, 2, 1)}
+
+
+def speed_byte(action, level):
+    """Wire speed byte for `action` at UI level 1..3, or None if it has no speed."""
+    t = _SPEED_BYTES.get(action)
+    return t[max(1, min(3, level)) - 1] if t else None
 POLL_CODES = {1000: 0x01, 500: 0x02, 125: 0x08}   # standard polling-rate map (0x00/0x05)
 
 
@@ -47,13 +48,7 @@ def _ext_simple(effect, txn, led, sv):
     return [razer_report(0x0F, 0x02, 0x06, a, txn)]
 
 
-def _ext_breathing(rgb, rgb2, txn, led, sv):
-    if rgb and any(rgb) and rgb2 and any(rgb2):       # breathe between two colors
-        a = bytearray(12)
-        a[0], a[1], a[2], a[3], a[5] = sv, led, 0x02, 0x02, 0x02
-        a[6], a[7], a[8] = rgb
-        a[9], a[10], a[11] = rgb2
-        return [razer_report(0x0F, 0x02, 0x0C, a, txn)]
+def _ext_breathing(rgb, txn, led, sv):
     if rgb and any(rgb):                              # breathe one chosen color
         a = bytearray(9)
         a[0], a[1], a[2], a[3], a[5] = sv, led, 0x02, 0x01, 0x01
@@ -62,9 +57,9 @@ def _ext_breathing(rgb, rgb2, txn, led, sv):
     return _ext_simple(0x02, txn, led, sv)            # random
 
 
-def _ext_wave(txn, led, sv, direction):
+def _ext_wave(txn, led, sv, speed):
     a = bytearray(5)
-    a[0], a[1], a[2], a[3], a[4] = sv, led, 0x04, direction, WAVE_SPEED
+    a[0], a[1], a[2], a[3], a[4] = sv, led, 0x04, 0x01, speed      # [3] = direction
     return [razer_report(0x0F, 0x02, 0x06, a, txn)]
 
 
@@ -86,16 +81,6 @@ def _ext_starlight(rgb, txn, led, sv, speed):
     return [razer_report(0x0F, 0x02, 0x06, a, txn)]
 
 
-# --- custom frame (the old Viper Mini static path; kept, unused) --------------
-def _custom_static(rgb, txn, led, sv):
-    frame = bytearray(8)
-    frame[5], frame[6], frame[7] = rgb            # row/start/stop cols stay 0
-    show = bytearray(3)
-    show[2] = 0x08
-    return [razer_report(0x0F, 0x03, 0x47, frame, txn),
-            razer_report(0x0F, 0x02, 0x0C, show, txn)]
-
-
 # --- standard matrix (cmd 0x03/0x0A; args[0]=effect id) ----------------------
 def _std_static(rgb, txn, led, sv):
     a = bytearray(4)
@@ -108,14 +93,10 @@ def _std_simple(effect, txn):
     return [razer_report(0x03, 0x0A, 0x01, bytes([effect]), txn)]
 
 
-def _std_breathing(rgb, rgb2, txn):
+def _std_breathing(rgb, txn):
     a = bytearray(8)
     a[0] = 0x03                                    # MATRIX_EFFECT_BREATHING
-    if rgb and any(rgb) and rgb2 and any(rgb2):
-        a[1] = 0x02                                # dual
-        a[2], a[3], a[4] = rgb
-        a[5], a[6], a[7] = rgb2
-    elif rgb and any(rgb):
+    if rgb and any(rgb):
         a[1] = 0x01                                # single
         a[2], a[3], a[4] = rgb
     else:
@@ -123,8 +104,8 @@ def _std_breathing(rgb, rgb2, txn):
     return [razer_report(0x03, 0x0A, 0x08, a, txn)]
 
 
-def _std_wave(txn, direction):
-    return [razer_report(0x03, 0x0A, 0x02, bytes([0x01, direction]), txn)]
+def _std_wave(txn):
+    return [razer_report(0x03, 0x0A, 0x02, bytes([0x01, 0x01]), txn)]   # effect, direction
 
 
 def _std_reactive(rgb, txn, speed):
@@ -165,21 +146,15 @@ def _logo_off(txn, led, sv):
     return [razer_report(0x03, 0x00, 0x03, bytes([sv, led, OFF]), txn)]
 
 
-# 'custom' static uses the VARSTORE extended-matrix static so the color is stored
-# on-device. custom/logo are single-LED -> animate via their family below.
+# custom/logo are single-LED: custom animates through the ext family on its logo LED.
 _STATIC = {"ext_static": _ext_static, "std_static": _std_static,
            "custom": _ext_static, "logo": _logo_static}
 _FAMILY = {"ext_static": "ext", "std_static": "std", "custom": "ext", "logo": "logo"}
 _SINGLE_LED = ("custom", "logo")   # can't wave / react -- one zone
 
 
-def build(method, action, rgb, txn, led, store=True, *, rgb2=None, speed=0x02, direction=0x01):
-    """Reports for one lighting action. action in ACTIONS; rgb is a 3-tuple (or None).
-
-    rgb2 = second color (dual breathing). speed = reactive/effect speed (1-4).
-    direction = wave direction (0/1 or 1/2 depending on firmware). Raises
-    NotImplementedError for unsupported (method, action) combos.
-    """
+def build(method, action, rgb, txn, led, store=True, *, speed=None):
+    """Reports for one lighting action. speed = raw byte (speed_byte), None = default."""
     if method not in METHODS:
         raise NotImplementedError(f"lighting method {method!r} not implemented")
     sv = VARSTORE if store else NOSTORE
@@ -195,65 +170,25 @@ def build(method, action, rgb, txn, led, store=True, *, rgb2=None, speed=0x02, d
     if action == "breathing":
         if method == "custom":
             txn = 0xFF                              # Viper-Mini-class breathing uses txn 0xff
-        return (_ext_breathing(rgb, rgb2, txn, led, sv) if fam == "ext"
-                else _std_breathing(rgb, rgb2, txn) if fam == "std" else _logo_effect(0x02, txn, led, sv))
+        return (_ext_breathing(rgb, txn, led, sv) if fam == "ext"
+                else _std_breathing(rgb, txn) if fam == "std" else _logo_effect(0x02, txn, led, sv))
     if action == "wave":
         if method in _SINGLE_LED:
             raise NotImplementedError("wave needs a multi-zone device; this one has a single LED")
-        return _ext_wave(txn, led, sv, direction) if fam == "ext" else _std_wave(txn, direction)
+        return _ext_wave(txn, led, sv, speed or WAVE_SPEED) if fam == "ext" else _std_wave(txn)
     if action == "reactive":
         if method in _SINGLE_LED:
             raise NotImplementedError("reactive needs a multi-zone device; this one has a single LED")
+        speed = speed or 0x02
         return (_ext_reactive(rgb or (0, 0, 0), txn, led, sv, speed) if fam == "ext"
                 else _std_reactive(rgb or (0, 0, 0), txn, speed))
     if action == "starlight":
         if method in _SINGLE_LED:
             raise NotImplementedError("starlight needs a multi-zone device; this one has a single LED")
-        speed = max(1, min(3, speed))
+        speed = max(1, min(3, speed or 0x02))
         return (_ext_starlight(rgb, txn, led, sv, speed) if fam == "ext"
                 else _std_starlight(rgb, txn, speed))
     raise NotImplementedError(f"{action!r} not available for {method!r} devices")
-
-
-# --- custom per-key frame (extended 0x0F/0x03 or standard 0x03/0x0B) ----------
-def _ext_set_row(row, colors, txn):
-    a = bytearray(5 + len(colors) * 3)
-    a[2], a[3], a[4] = row, 0, len(colors) - 1
-    for i, (r, g, b) in enumerate(colors):
-        a[5 + i * 3], a[6 + i * 3], a[7 + i * 3] = r, g, b
-    return razer_report(0x0F, 0x03, 0x47, a, txn)
-
-
-def _std_set_row(row, colors, txn):
-    a = bytearray(4 + len(colors) * 3)
-    a[0], a[1], a[2], a[3] = 0xFF, row, 0, len(colors) - 1
-    for i, (r, g, b) in enumerate(colors):
-        a[4 + i * 3], a[5 + i * 3], a[6 + i * 3] = r, g, b
-    return razer_report(0x03, 0x0B, 0x46, a, txn)
-
-
-def build_custom_frame(method, rows, txn, led, store=True):
-    """Per-key image: one set-row report per row, then a 'custom' effect report.
-
-    rows = [(row_index, [(r, g, b), ...]), ...] with colors starting at column 0.
-    Raises NotImplementedError for single-LED (logo) devices.
-    """
-    if method not in METHODS:
-        raise NotImplementedError(f"lighting method {method!r} not implemented")
-    fam = _FAMILY[method]
-    sv = VARSTORE if store else NOSTORE
-    if fam == "logo":
-        raise NotImplementedError("custom frame needs a matrix device; this one has a single LED")
-    reports = []
-    if fam == "std":
-        for row, colors in rows:
-            reports.append(_std_set_row(row, colors, txn))
-        reports.append(razer_report(0x03, 0x0A, 0x02, bytes([0x05, sv]), txn))   # arm CUSTOMFRAME
-    else:
-        for row, colors in rows:
-            reports.append(_ext_set_row(row, colors, txn))
-        reports.append(razer_report(0x0F, 0x02, 0x06, bytes([sv, led, 0x08]), txn))  # arm custom 0x08
-    return reports
 
 
 # --- brightness --------------------------------------------------------------
@@ -304,60 +239,16 @@ def set_poll2(hz, txn):
     return [razer_report(0x00, 0x40, 0x02, bytes([0x00, code]), txn)]
 
 
-def set_dpi_stages(stages, active, txn):
-    """DPI stages via 0x04/0x06. stages = [(x, y), ...] (<=5); active is 1-based."""
-    a = bytearray(3 + len(stages) * 7)
-    a[0], a[1], a[2] = VARSTORE, active, len(stages)
-    for i, (x, y) in enumerate(stages):
-        x = max(100, min(30000, int(x)))
-        y = max(100, min(30000, int(y)))
-        o = 3 + i * 7
-        a[o], a[o + 1], a[o + 2], a[o + 3], a[o + 4] = i + 1, x >> 8, x & 0xFF, y >> 8, y & 0xFF
-    return [razer_report(0x04, 0x06, 0x26, a, txn)]
-
-
-# --- scroll-wheel modes (mice) -----------------------------------------------
-def set_scroll_mode(mode, txn):  return [razer_report(0x02, 0x14, 0x02, bytes([VARSTORE, mode & 0xFF]), txn)]
-def set_scroll_accel(on, txn):   return [razer_report(0x02, 0x16, 0x02, bytes([VARSTORE, 0x01 if on else 0x00]), txn)]
-def set_smart_reel(on, txn):     return [razer_report(0x02, 0x17, 0x02, bytes([VARSTORE, 0x01 if on else 0x00]), txn)]
-
-
-# --- game / macro mode LED toggle (keyboards; driver forces txn 0xFF) --------
-GAME_LED, MACRO_LED = 0x08, 0x07
-
-
-def _set_led_state(led, on):
-    return [razer_report(0x03, 0x00, 0x03, bytes([VARSTORE, led, ON if on else OFF]), 0xFF)]
-
-
-def set_game_mode(on):  return _set_led_state(GAME_LED, on)
-def set_macro_mode(on): return _set_led_state(MACRO_LED, on)
-
-
-# --- analog "driver mode" (Huntsman V2/V3 analog keyboards) -------------------
-# The one proven analog command: the generic "set device mode" (0x00/0x04) that
-# flips the board between normal HID and driver mode. Driver mode unlocks the raw
-# per-key analog value stream (0x0000-0xFFFF press depth) that external tools read
-# to implement custom actuation IN SOFTWARE. The actual on-device actuation-point
-# opcode is NOT public (undecoded in every open-source project), so we don't set
-# it here -- Synapse is still the only way to change the physical actuation height.
-# Verified byte-for-byte against a captured driver-mode packet (CRC 0x05 on / 0x06
-# off). WARNING for callers: while in driver mode the keyboard stops sending normal
-# keystrokes to the OS, so anything that turns it on must turn it back off.
+# --- analog driver mode (Huntsman analog): unlocks the raw key-depth stream. The board
+# stops typing until it is turned off again. Actuation height itself is Synapse-only.
 def set_device_mode(driver, txn=0xFF):
     """Enter (driver=True) or leave (False) analog driver mode. arg0: 0x03/0x00."""
     return [razer_report(0x00, 0x04, 0x02, bytes([0x03 if driver else 0x00, 0x00]), txn)]
 
 
-# --- Kraken headset lighting (openrazer razerkraken_driver.c) -----------------
-# A DIFFERENT frame from the 90-byte razer report: a 37-byte "request report"
-# (report_id 0x04, no CRC) written as a HID OUTPUT report. Color/effect are
-# written to fixed device RAM addresses that differ per family -- newer "Kylie"
-# Krakens (Kitty V2, Ultimate, 7.1 V2/TE) vs older "Rainie" (7.1 Chroma).
-# The caller passes the addresses (core.KRAKEN_LIGHTING owns the pid->addr map).
-# Layout: [0]=0x04 report id  [1]=0x40 destination(write)  [2]=arg len
-#         [3:5]=addr (big-endian)  [5:]=arguments. Effect byte bitfield:
-#         bit0 static  bit1 single-breath  bit2 spectrum  bit3 sync.
+# --- Kraken lighting: 37-byte output report, no CRC, written to per-family RAM addresses.
+# [0]=0x04 id [1]=0x40 write [2]=len [3:5]=addr BE [5:]=args. Effect bits: 0 static,
+# 1 breath, 2 spectrum, 3 sync.
 def _kraken_report(length, address, args=b""):
     r = bytearray(37)
     r[0], r[1], r[2] = 0x04, 0x40, length
@@ -367,10 +258,7 @@ def _kraken_report(length, address, args=b""):
 
 
 def build_kraken(action, rgb, led_addr, rgb_addr):
-    """Reports for a Kraken lighting action. rgb_addr None = no RGB (Classic: on/off + spectrum).
-
-    Supports static / off / spectrum / breathing. Raises NotImplementedError otherwise.
-    """
+    """Kraken static/off/spectrum/breathing. rgb_addr None = Classic (no color)."""
     def effect(v): return _kraken_report(0x01, led_addr, bytes([v]))
     if action == "off":
         return [effect(0x00)]
@@ -385,11 +273,8 @@ def build_kraken(action, rgb, led_addr, rgb_addr):
                               f"(use static/off/spectrum/breathing)")
 
 
-# --- Razer Blade laptop: performance mode / battery (EC via the keyboard MCU)
-# Opcodes verified on Blade 16 2024 (1532:02b7); MODEL/FIRMWARE-SPECIFIC (see
-# BLADE_VERIFIED in core). Both fan zones (1, 2) are addressed; args[0]=0x01
-# matters (0x00 may ACK but not apply). Performance mode sets the firmware fan
-# curve -- we intentionally do NOT expose a manual fan-rpm knob (thermal safety).
+# --- Blade laptop EC (txn 0x1f, verified on 02b7). args[0]=0x01 is required. No manual
+# fan-rpm knob on purpose: perf mode sets the firmware fan curve.
 BLADE_TXN = 0x1F
 PERF_MODES = {"balanced": 0, "gaming": 1, "creator": 2}
 
@@ -407,19 +292,14 @@ def blade_charge(percent):
             razer_report(0x07, 0x0F, 0x01, bytes([0x02]), BLADE_TXN)]      # required commit
 
 
-# Blade reads (send; transport reads the 90-byte reply). Response arg offsets
-# are into the reply: arg0 = byte[8], arg2 = byte[10]; status at byte[0] == 0x02.
+# Blade reads: reply arg0 = byte[8], arg2 = byte[10].
 def q_blade_fan(zone):  return razer_report(0x0D, 0x88, 0x04, bytes([0x00, zone & 0xFF]), BLADE_TXN)  # resp arg2 * 100
 def q_blade_perf():     return razer_report(0x0D, 0x82, 0x04, bytes([0x00, 0x01]), BLADE_TXN)          # resp arg2 (0/1/2)
 def q_blade_charge():   return razer_report(0x07, 0x8F, 0x01, bytes([0x00]), BLADE_TXN)                # resp arg0
 
 
-# --- headset on-device EQ: BlackShark V2 Pro (1532:0555) ----------------------
-# A DIFFERENT frame from the 90-byte razer report: 64-byte "PA" packets written
-# as raw HID output reports to the vendor (0xFF00) collection. No CRC.
-# Layout: [0]=0x02 report type  [1]=0x80 host->device  [2]=total_len
-#         [5:7]='PA' magic  [7]=inner_len  [9]=cmd_class  [10]=cmd_id  [11:]=params
-# Verified only on the BlackShark V2 Pro (see EQ_VERIFIED in core).
+# --- BlackShark V2 Pro EQ: 64-byte 'PA' output reports to the 0xFF00 collection, no CRC.
+# [0]=0x02 [1]=0x80 [2]=total [5:7]='PA' [7]=inner [9]=class [10]=id [11:]=params
 EQ_PRESETS = {
     'flat':  [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     'game':  [-3, -3, -4, 0, 5, 5, 4, 1, 0, -1],
@@ -461,8 +341,6 @@ def eq_bands_report(bands):
 
 
 def build_eq_sequence(bands):
-    """The apply sequence Synapse sends (minus volume/enhancement -- we don't
-    touch those). Caller spaces packets ~35ms apart and re-sends the bands once
-    after ~300ms, which is what makes the setting stick."""
+    """Synapse's apply sequence; caller paces ~35ms and re-sends the bands after ~300ms."""
     return [eq_remote_mode(False), eq_config(), eq_remote_mode(True),
             eq_preset_enable(False), eq_remote_mode(True), eq_bands_report(bands)]

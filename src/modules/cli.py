@@ -4,11 +4,11 @@ import argparse
 import sys
 
 import drivers
+import transport
 from modules import settings
-from modules.core import (apply, blade_status, describe, read_status, resolve_action,
+from modules.core import (apply, connected_list, describe, read_hz, resolve_action,
                           select_targets, set_analog_mode, set_brightness, set_charge,
-                          set_dpi, set_eq, set_perf, set_poll)
-from modules.menu import list_connected, menu
+                          set_dpi, set_eq, set_perf, set_poll, status_line)
 
 
 def _dpi_arg(s):
@@ -23,65 +23,66 @@ def _dpi_arg(s):
     raise argparse.ArgumentTypeError("dpi: use N or X,Y")
 
 
-def _print_info(pid):
-    st = read_status(pid)
-    dev = drivers.get(pid)
-    name = dev.name if dev else f"1532:{pid:04x}"
-    bits = []
-    if st['hz']:
-        bits.append(f"{st['hz']} Hz")
-    if st['dpi']:
-        bits.append(f"{st['dpi'][0]}x{st['dpi'][1]} dpi")
-    if st['battery'] is not None:
-        bits.append(f"battery {st['battery']}%" + (" (charging)" if st['charging'] else ""))
-    if st['firmware']:
-        bits.append(f"fw {st['firmware']}")
-    if st['serial']:
-        bits.append(f"sn {st['serial']}")
-    if "Blade" in name:                              # laptop: also fan/perf/charge
-        bs = blade_status(pid)
-        if bs['perf']:
-            bits.append(f"perf {bs['perf']}")
-        if any(bs['fan']):
-            bits.append("fan " + "/".join(str(f) for f in bs['fan'] if f) + " rpm")
-        if bs['charge']:
-            bits.append(f"charge<={bs['charge']}%")
-    print(f"{name}: " + ("  ".join(bits) if bits else "no readable info"))
+def list_connected():
+    """Numbered list of connected devices (bare run when piped)."""
+    if not transport.SUPPORTED:
+        return print(f"This OS ({sys.platform}) isn't supported -- Windows and Linux only.")
+    devs = connected_list()
+    if not devs:
+        return print("No Razer (1532:*) devices connected.")
+    print("Connected Razer devices:")
+    for i, (pid, name, ok) in enumerate(devs, 1):
+        star = " *" if pid == drivers.DEFAULT_PID else ""
+        hz = read_hz(pid) if ok else None
+        note = f"  {hz} Hz" if hz else ("" if ok else "  (no control collection)")
+        print(f"  {i}. 1532:{pid:04x}  {name}{star}{note}")
+    print("\nUsage: main.py <color|effect> [-d N|all]   -m opens the TUI   -h for all flags")
+
+
+def _ui():
+    """The Textual TUI. textual is the one optional dependency (uv sync --extra tui)."""
+    try:
+        from modules.tui import run
+    except ModuleNotFoundError as e:
+        if e.name not in ('textual', 'rich'):
+            raise
+        raise SystemExit("the TUI needs textual:  uv sync --extra tui")
+    devs = connected_list() if transport.SUPPORTED else []
+    return run(devs) if devs else list_connected()
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(
-        description="RazerKit -- set a color or effect (Windows/Linux, no deps). "
-                    "No args opens the menu.")
-    p.add_argument('action', nargs='?', help="color (red, ff0000) or effect (spectrum, breathing, wave, off)")
-    p.add_argument('color', nargs='?', help="color for 'breathing'")
+        description="RazerKit: Razer lighting and settings over USB-HID. No args opens the TUI.")
+    p.add_argument('action', nargs='?', help="color (red, ff0000, 255,0,0) or effect (spectrum, breathing, wave, reactive, starlight, off)")
+    p.add_argument('color', nargs='?', help="color for an effect")
     p.add_argument('-d', '--device', metavar='SEL',
-                   help="device: a list number, a pid like 008a, or 'all' (default: auto)")
-    p.add_argument('-m', '-i', '--menu', dest='menu', action='store_true', help="open the menu app")
-    p.add_argument('--temp', action='store_true', help="apply once: don't save to memory or settings.txt")
+                   help="list number, pid (008a) or all (default: auto)")
+    p.add_argument('-m', '-i', '--menu', dest='menu', action='store_true', help="open the TUI")
+    p.add_argument('--temp', action='store_true', help="don't store on the device or in settings.txt")
     p.add_argument('--startup', choices=('apply', 'install', 'remove'),
-                   help="apply settings.txt now, or (un)install the logon task")
+                   help="replay settings.txt, or (un)install the logon launcher")
     p.add_argument('--profile', nargs='+', metavar='ARG',
-                   help="named profiles: save NAME | load NAME | list | delete NAME")
+                   help="save NAME | load NAME | list | delete NAME")
     p.add_argument('--game', nargs='+', metavar='ARG',
-                   help="game mapping: add EXE PROFILE | remove EXE | list")
+                   help="add EXE PROFILE | remove EXE | list")
     p.add_argument('--watch', action='store_true',
-                   help="watch running games and auto-switch profiles (see --game)")
-    p.add_argument('--brightness', type=int, metavar='PCT', help="set brightness 0-100")
-    p.add_argument('--dpi', type=_dpi_arg, metavar='N', help="set mouse DPI: N or X,Y")
-    p.add_argument('--poll', type=int, metavar='HZ', help="set polling rate: 8000/4000/2000/1000/500/250/125")
-    p.add_argument('--perf', choices=('balanced', 'gaming', 'creator'), help="Blade laptop: performance mode (sets the fan curve)")
-    p.add_argument('--charge', metavar='PCT', help="Blade laptop: battery charge limit 50-95, or 'off'")
-    p.add_argument('--eq', metavar='SPEC', help="headset on-device EQ: flat/game/music/movie, or 10 comma gains -12..12 (BlackShark V2 Pro)")
-    p.add_argument('--analog', choices=('on', 'off'), help="Huntsman analog keyboard: toggle analog driver mode (unlocks the raw key-depth stream; pauses normal typing). On-device actuation height stays Synapse-only")
+                   help="auto-switch profiles for mapped games")
+    p.add_argument('--brightness', type=int, metavar='PCT', help="0-100")
+    p.add_argument('--dpi', type=_dpi_arg, metavar='N', help="N or X,Y")
+    p.add_argument('--poll', type=int, metavar='HZ', help="8000/4000/2000/1000/500/250/125")
+    p.add_argument('--perf', choices=('balanced', 'gaming', 'creator'), help="Blade: performance mode")
+    p.add_argument('--charge', metavar='PCT', help="Blade: charge limit 50-95 or off")
+    p.add_argument('--eq', metavar='SPEC', help="headset EQ: flat/game/music/movie or 10 gains -12..12")
+    p.add_argument('--analog', choices=('on', 'off'), help="Huntsman analog driver mode (pauses typing while on)")
     p.add_argument('--gpu', choices=('status', 'eco', 'on'),
-                   help="laptop dGPU: status | eco = power the dGPU off (admin) | on. Not a display MUX -- see README")
-    p.add_argument('--force', action='store_true', help="allow Blade perf/charge or headset --eq on an untested model")
-    p.add_argument('--info', action='store_true', help="read battery/firmware/serial/DPI/Hz from the device")
-    p.add_argument('--txn', type=lambda x: int(x, 16), help="advanced: override transaction id (hex)")
-    p.add_argument('--led', type=lambda x: int(x, 16), help="advanced: override LED id (hex)")
-    p.add_argument('--models', action='store_true', help="list every Razer model the registry knows")
-    p.add_argument('--selftest', action='store_true', help="self-check, no device")
+                   help="dGPU power: eco = off (admin). Not a MUX switch")
+    p.add_argument('--force', action='store_true', help="allow --perf/--charge/--eq on untested models")
+    p.add_argument('--info', action='store_true', help="battery, firmware, serial, DPI, Hz")
+    p.add_argument('--txn', type=lambda x: int(x, 16), help="override transaction id (hex)")
+    p.add_argument('--led', type=lambda x: int(x, 16), help="override LED id (hex)")
+    p.add_argument('--models', action='store_true', help="list every known model")
+    p.add_argument('--selftest', action='store_true', help="offline self-check")
     args = p.parse_args(argv)
 
     if args.selftest:
@@ -106,11 +107,11 @@ def main(argv=None):
         from modules import gpu
         return gpu.main(args.gpu)
     if args.menu:
-        return menu()
+        return _ui()
     ops = (args.brightness is not None or args.dpi or args.poll or args.info
            or args.perf or args.charge is not None or args.eq or args.analog)
-    if args.action is None and not ops:  # bare run: menu on a real terminal, list if piped
-        return menu() if sys.stdin.isatty() and sys.stdout.isatty() else list_connected()
+    if args.action is None and not ops:  # bare run: TUI on a real terminal, list if piped
+        return _ui() if sys.stdin.isatty() and sys.stdout.isatty() else list_connected()
 
     action = rgb = None
     if args.action is not None:
@@ -145,7 +146,8 @@ def main(argv=None):
             if args.analog:
                 print(f"set {set_analog_mode(pid, args.analog == 'on', txn=args.txn)} analog mode -> {args.analog}")
             if args.info:
-                _print_info(pid)
+                dev = drivers.get(pid)
+                print(f"{dev.name if dev else f'1532:{pid:04x}'}: {status_line(pid)}")
         except (SystemExit, ValueError) as e:   # one device failing shouldn't abort the rest
             print(e)
 
@@ -202,11 +204,7 @@ def _game_cmd(p, argv):
 
 
 def _apply_settings():
-    """Replay settings.txt onto each listed device. This is what the startup task runs.
-
-    If game mappings exist, stay resident and keep watching -- so the logon
-    launcher doubles as the game-profile watcher with no extra setup.
-    """
+    """Replay settings.txt (the logon task); stays resident as the watcher if games are mapped."""
     rows = settings.load()
     if not rows:
         print(f"no settings to apply -- edit {settings.path()} or set a color first")
@@ -260,24 +258,28 @@ def _selftest():
     except NotImplementedError:
         pass
 
-    # --- device-internal features (opcodes verified vs openrazer) ------------
+    # --- device-internal features ------------------------------------------
     pr = drivers.protocol
     # brightness: ext (0x0F/0x04) vs std LED (0x03/0x03)
     bri = pr.brightness('custom', 200, 0x3F, 0x04, True)[0]
     assert (bri[6], bri[7]) == (0x0F, 0x04) and (bri[8], bri[9], bri[10]) == (0x01, 0x04, 200)
     bls = pr.brightness('std_static', 128, 0xFF, 0x00, True)[0]
     assert (bls[6], bls[7]) == (0x03, 0x03) and (bls[8], bls[9], bls[10]) == (0x01, 0x05, 128)
-    # dual-color breathing (ext): size 0x0C, effect 0x02, mode 0x02, two RGBs
-    db = b('ext_static', 'breathing', (1, 2, 3), 0x1F, 0x05, rgb2=(4, 5, 6))[0]
-    assert db[5] == 0x0C and (db[10], db[11]) == (0x02, 0x02)
-    assert (db[14], db[15], db[16]) == (1, 2, 3) and (db[17], db[18], db[19]) == (4, 5, 6)
+    # single-color breathing (ext): size 0x09, effect 0x02, mode 0x01
+    db = b('ext_static', 'breathing', (1, 2, 3), 0x1F, 0x05)[0]
+    assert db[5] == 0x09 and (db[10], db[11]) == (0x02, 0x01) and (db[14], db[15], db[16]) == (1, 2, 3)
     # reactive (ext): effect 0x05, speed at arg4, rgb at arg6..8
     re = b('ext_static', 'reactive', (9, 8, 7), 0x1F, 0x05, speed=3)[0]
     assert re[5] == 0x09 and re[10] == 0x05 and re[12] == 3 and re[13] == 0x01
     assert (re[14], re[15], re[16]) == (9, 8, 7)
-    # wave direction + speed byte
-    wv = b('ext_static', 'wave', None, 0x1F, 0x05, direction=0x02)[0]
-    assert (wv[10], wv[11], wv[12]) == (0x04, 0x02, 0x28)
+    # wave: direction 0x01 + default speed byte
+    wv = b('ext_static', 'wave', None, 0x1F, 0x05)[0]
+    assert (wv[10], wv[11], wv[12]) == (0x04, 0x01, 0x28)
+    # UI speed levels: lower wire byte = faster; spectrum/breathing have none
+    spd = drivers.protocol.speed_byte
+    assert b('ext_static', 'wave', None, 0x1F, 0x05, speed=spd('wave', 3))[0][12] == 0x14
+    assert b('ext_static', 'reactive', (1, 1, 1), 0x1F, 0x05)[0][12] == 0x02   # default kept
+    assert spd('reactive', 1) == 3 and spd('starlight', 9) == 1 and spd('spectrum', 2) is None
     # std breathing single (0x03/0x0A, size 0x08, mode 0x01)
     sb = b('std_static', 'breathing', (1, 2, 3), 0xFF, 0x00)[0]
     assert (sb[6], sb[7]) == (0x03, 0x0A) and sb[5] == 0x08 and (sb[8], sb[9]) == (0x03, 0x01)
@@ -308,22 +310,7 @@ def _selftest():
         assert False
     except NotImplementedError:
         pass
-    # custom per-key frame: N set-row reports + one arm report
-    rows = [(0, [(255, 0, 0), (0, 255, 0)]), (1, [(0, 0, 255)])]
-    cf = pr.build_custom_frame('ext_static', rows, 0x1F, 0x05, True)
-    assert len(cf) == 3 and (cf[0][6], cf[0][7]) == (0x0F, 0x03)      # 2 rows + arm; set-row cls/id
-    assert (cf[0][10], cf[0][11], cf[0][12]) == (0, 0, 1)             # row, start_col, stop_col
-    assert (cf[0][13], cf[0][14], cf[0][15]) == (255, 0, 0)           # first cell rgb @ arg5
-    assert (cf[2][6], cf[2][7], cf[2][10]) == (0x0F, 0x02, 0x08)      # arm custom effect 0x08
-    cfs = pr.build_custom_frame('std_static', rows, 0xFF, 0x00, False)
-    assert (cfs[0][6], cfs[0][7]) == (0x03, 0x0B) and cfs[0][8] == 0xFF   # std set-row (0x03/0x0B)
-    assert (cfs[-1][6], cfs[-1][7], cfs[-1][8], cfs[-1][9]) == (0x03, 0x0A, 0x05, 0x00)  # arm frame
-    try:
-        pr.build_custom_frame('logo', rows, 0xFF, 0x04, True)         # single-LED can't frame
-        assert False
-    except NotImplementedError:
-        pass
-    # HyperPolling (0x00/0x40), DPI stages (0x04/0x06), scroll modes, game/macro
+    # HyperPolling (0x00/0x40)
     p2 = pr.set_poll2(8000, 0x1F)[0]
     assert (p2[6], p2[7]) == (0x00, 0x40) and p2[9] == 0x01
     try:
@@ -331,21 +318,11 @@ def _selftest():
         assert False
     except ValueError:
         pass
-    ds = pr.set_dpi_stages([(400, 400), (1600, 900), (3200, 3200)], 2, 0x1F)[0]
-    assert (ds[6], ds[7]) == (0x04, 0x06) and (ds[8], ds[9], ds[10]) == (0x01, 2, 3)   # varstore, active, count
-    assert (ds[11], ds[12], ds[13], ds[14], ds[15]) == (1, 0x01, 0x90, 0x01, 0x90)     # stage1 = 400x400
-    assert (ds[18], ds[19], ds[20]) == (2, 0x06, 0x40)                                 # stage2 x = 1600
-    sm = pr.set_scroll_mode(1, 0x1F)[0]
-    assert (sm[6], sm[7], sm[8], sm[9]) == (0x02, 0x14, 0x01, 0x01)
-    assert pr.set_scroll_accel(True, 0x1F)[0][7] == 0x16 and pr.set_smart_reel(False, 0x1F)[0][9] == 0x00
-    gm = pr.set_game_mode(True)[0]
-    assert (gm[1], gm[6], gm[7]) == (0xFF, 0x03, 0x00) and (gm[8], gm[9], gm[10]) == (0x01, 0x08, 0x01)  # txn 0xFF, game LED on
-    assert pr.set_macro_mode(False)[0][9] == 0x07                                      # macro LED id
     # analog driver mode (0x00/0x04, arg 0x03 on / 0x00 off) -- verified CRC 0x05 / 0x06
     am = pr.set_device_mode(True)[0]
     assert (am[1], am[5], am[6], am[7], am[8]) == (0xFF, 0x02, 0x00, 0x04, 0x03) and am[88] == 0x05
     assert pr.set_device_mode(False)[0][8] == 0x00 and pr.set_device_mode(False)[0][88] == 0x06
-    # Kraken headset lighting (openrazer razerkraken): 37-byte report id 0x04, no CRC
+    # Kraken headset lighting: 37-byte report id 0x04, no CRC
     ks = pr.build_kraken('static', (0xff, 0x10, 0x00), 0x172D, 0x1741)
     assert len(ks) == 2 and len(ks[0]) == 37
     assert (ks[0][0], ks[0][1], ks[0][2], ks[0][3], ks[0][4]) == (0x04, 0x40, 0x03, 0x17, 0x41)
@@ -355,7 +332,7 @@ def _selftest():
     assert pr.build_kraken('off', None, 0x172D, 0x1741)[0][5] == 0x00
     assert pr.build_kraken('breathing', (0, 0xff, 0), 0x172D, 0x1741)[1][5] == 0x0B  # static|breath|sync
     assert len(pr.build_kraken('static', (1, 2, 3), 0x1008, None)) == 1          # Classic: effect only
-    # Razer Blade laptop (ported from razerctl, verified 1532:02b7): txn 0x1f, fan/perf/charge
+    # Razer Blade laptop (verified 1532:02b7): txn 0x1f, fan/perf/charge
     bp = pr.blade_perf(1)                                              # gaming, both fan zones, auto fan
     assert len(bp) == 2 and (bp[0][1], bp[0][6], bp[0][7]) == (0x1F, 0x0D, 0x02)
     assert (bp[0][8], bp[0][9], bp[0][10], bp[0][11]) == (0x01, 1, 1, 0x00) and bp[1][9] == 2
@@ -385,14 +362,14 @@ def _selftest():
     assert drivers.get(0x0555).name == 'Razer BlackShark V2 Pro'
     # profiles + game watcher (pure parts -- no files, no device)
     assert settings.parse_row("Razer Viper Mini | 008a | static | ff1e00") == (0x8a, 'static', (255, 30, 0))
-    assert settings.parse_row("008a spectrum") == (0x8a, 'spectrum', None)
+    assert settings.parse_row("Razer X | 008a | spectrum | -") == (0x8a, 'spectrum', None)
     assert settings.parse_row("junk") is None
     from modules.watcher import match
     g = {'cs2.exe': 'fps', 'eldenring': 'rpg'}
     assert match({'cs2.exe', 'steam.exe'}, g) == 'fps'
     assert match({'eldenring.exe'}, g) == 'rpg'            # extension optional
     assert match({'notepad.exe'}, g) is None
-    for rep in cf + cfs + [stl, ssr, p2, ds, sm, gm] + bp + bc:       # every new report: valid CRC
+    for rep in [stl, ssr, p2] + bp + bc:       # every new report: valid CRC
         c = 0
         for i in range(2, 88):
             c ^= rep[i]

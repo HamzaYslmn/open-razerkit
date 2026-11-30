@@ -19,9 +19,14 @@ export function indexByPid(list) {
   return m;
 }
 
+// On Windows, Razer's control report often lives on the mouse/keyboard interface,
+// which the OS only opens without read access. Chrome needs read access, so every
+// write fails there (the CLI works: it opens with zero access). Nothing a page can fix.
+const WINDOWS = /Windows/.test(navigator.userAgent);
+
 // Try each granted collection until one accepts every report; sendOne(dev, rep) does
-// the actual write (feature vs output report). `tail` appends collection-specific help.
-async function trySend(cands, reports, sendOne, tail = "") {
+// the actual write (feature vs output report). err.blocked = the Windows case above.
+async function trySend(cands, reports, sendOne) {
   if (!cands || !cands.length) throw new Error("no device granted -- click Connect");
   let last = null;
   for (const dev of cands) {
@@ -31,13 +36,13 @@ async function trySend(cands, reports, sendOne, tail = "") {
       return;
     } catch (e) { last = e; }
   }
-  throw new Error(`every granted collection rejected the report (last: ${last && last.message}).${tail}`);
+  const err = new Error(`the device rejected the report (${last && last.message})`);
+  err.blocked = WINDOWS;
+  throw err;
 }
 
 // Feature reports (report id 0) — the control protocol for every non-Kraken device.
-export const sendReports = (cands, reports) =>
-  trySend(cands, reports, (dev, rep) => dev.sendFeatureReport(0, rep),
-    ` Chrome may be blocking this device's mouse collection (WebHID protected usage).`);
+export const sendReports = (cands, reports) => trySend(cands, reports, (dev, rep) => dev.sendFeatureReport(0, rep));
 
 // Bytes the descriptor declares for this output report (excluding the report-id
 // byte), or null if this device doesn't expose it. WebHID validates the buffer
