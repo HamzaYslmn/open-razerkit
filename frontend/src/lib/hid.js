@@ -19,9 +19,10 @@ export function indexByPid(list) {
   return m;
 }
 
-// On Windows, Razer's control report often lives on the mouse/keyboard interface,
-// which the OS only opens without read access. Chrome needs read access, so every
-// write fails there (the CLI works: it opens with zero access). Nothing a page can fix.
+// Razer declares its 90-byte control report as constant padding (Windows caps: feature
+// length 91, zero button/value caps). Chrome on Windows sizes reports from those caps,
+// sees none, and refuses with "This device does not support feature reports" before
+// anything is sent. Windows itself accepts the write (the CLI works). A page can't fix it.
 const WINDOWS = /Windows/.test(navigator.userAgent);
 
 // Try each granted collection until one accepts every report; sendOne(dev, rep) does

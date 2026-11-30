@@ -112,6 +112,6 @@ export const EN = {
   fxStatic: "Static", fxStaticSub: "solid color", fxStaticTip: "Keeps the lights on in one color.",
   cat_mouse: "mouse", cat_keyboard: "keyboard", cat_headset: "headset", cat_accessory: "accessory", catUnknown: "unknown model",
   blockedTitle: "Your browser can't control this device",
-  blockedBody: "On Windows, the system locks this device's control channel, so Chrome can't send it any commands. The free <a href='https://github.com/HamzaYslmn/open-razerkit' class='text-emerald-400 hover:underline'>desktop app</a> works with it.",
+  blockedBody: "On Windows, Chrome can't see this device's control report, so it refuses to send it commands. This is a Chrome limit, not a problem with your device. The free <a href='https://github.com/HamzaYslmn/open-razerkit' class='text-emerald-400 hover:underline'>desktop app</a> works with it.",
   blockedShort: "This device can't be controlled from the browser.",
 };
