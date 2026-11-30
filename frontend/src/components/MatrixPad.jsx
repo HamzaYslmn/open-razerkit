@@ -67,7 +67,6 @@ export default function MatrixPad({ matrix, layout, accent, applyFrame }) {
           );
         })()}
         {matrix.guess && !layout && <span className="text-[10px] text-amber-400/80">layout is a best-guess {rows}×{cols}</span>}
-        {matrix.demo && <span className="text-[10px] text-neutral-500">demo — connect a device</span>}
       </div>
       {layout && asKeyboard ? (
         <KeyboardLayout layout={layout} cells={cells} cols={cols} onPaint={paintAt} />

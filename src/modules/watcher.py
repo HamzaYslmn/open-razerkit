@@ -1,9 +1,4 @@
-"""Game profile detection: swap lighting profiles as mapped games start/stop.
-
-Windows: the *foreground* app (ctypes user32/kernel32 -- what you're actually
-playing). Linux: a /proc scan (no X11 deps, works on Wayland/console too).
-Matching is by exe basename, case-insensitive, with and without the extension.
-"""
+"""Apply a mapped profile while its game runs. Windows: foreground exe. Linux: /proc scan."""
 
 import os
 import sys
@@ -52,7 +47,7 @@ if sys.platform == 'win32':
         return None
 
     def running_exes():
-        """{foreground exe basename, lowercased} -- empty set if unreadable."""
+        """Basenames of argv[0] plus later *.exe tokens (Wine/Proton put the game there)."""
         hwnd = _u32.GetForegroundWindow()
         if not hwnd:
             return set()

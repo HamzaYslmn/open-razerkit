@@ -13,3 +13,6 @@ wheels/
 docs/settings.txt
 docs/profiles.txt
 docs/games.txt
+
+# Frontend
+frontend/node_modules/

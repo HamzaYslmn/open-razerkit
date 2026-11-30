@@ -1,11 +1,15 @@
 // Port of src/drivers/protocol.py -- builds the Razer report sequences for one
 // action, plus brightness, device-state queries, and DPI/polling writes.
-// Opcodes verified vs openrazer.
+// Must stay byte-identical to the Python builders.
 
 const LOGO_LED = 0x04, BACKLIGHT_LED = 0x05;
 const VARSTORE = 0x01, NOSTORE = 0x00, ON = 0x01, OFF = 0x00;
 const METHODS = ["ext_static", "std_static", "custom", "logo"];
 const WAVE_SPEED = 0x28;
+// UI speed 1 slow / 2 medium / 3 fast -> wire byte (lower = faster); mirrors protocol.speed_byte.
+// spectrum / breathing have no speed byte -- their timing is fixed in firmware.
+const SPEED_BYTES = { wave: [0x50, WAVE_SPEED, 0x14], reactive: [3, 2, 1], starlight: [3, 2, 1] };
+export const speedByte = (action, level) => SPEED_BYTES[action]?.[Math.max(1, Math.min(3, level)) - 1] ?? null;
 const POLL_CODES = { 1000: 0x01, 500: 0x02, 125: 0x08 };
 
 function razerReport(cls, id, dataSize, args, txn) {
@@ -31,14 +35,7 @@ function extStatic(rgb, txn, led, sv) {
 function extSimple(effect, txn, led, sv) {
   return [razerReport(0x0F, 0x02, 0x06, [sv, led, effect], txn)];
 }
-function extBreathing(rgb, rgb2, txn, led, sv) {
-  if (anyRGB(rgb) && anyRGB(rgb2)) {
-    const a = new Uint8Array(12);
-    a[0] = sv; a[1] = led; a[2] = 0x02; a[3] = 0x02; a[5] = 0x02;
-    a[6] = rgb[0]; a[7] = rgb[1]; a[8] = rgb[2];
-    a[9] = rgb2[0]; a[10] = rgb2[1]; a[11] = rgb2[2];
-    return [razerReport(0x0F, 0x02, 0x0C, a, txn)];
-  }
+function extBreathing(rgb, txn, led, sv) {
   if (anyRGB(rgb)) {
     const a = new Uint8Array(9);
     a[0] = sv; a[1] = led; a[2] = 0x02; a[3] = 0x01; a[5] = 0x01;
@@ -47,8 +44,8 @@ function extBreathing(rgb, rgb2, txn, led, sv) {
   }
   return extSimple(0x02, txn, led, sv);
 }
-function extWave(txn, led, sv, direction) {
-  return [razerReport(0x0F, 0x02, 0x06, [sv, led, 0x04, direction, WAVE_SPEED], txn)];
+function extWave(txn, led, sv, speed) {
+  return [razerReport(0x0F, 0x02, 0x06, [sv, led, 0x04, 0x01, speed], txn)];   // [3] = direction
 }
 function extReactive(rgb, txn, led, sv, speed) {
   const a = new Uint8Array(9);
@@ -75,21 +72,18 @@ function stdStatic(rgb, txn, led, sv) {
 function stdSimple(effect, txn) {
   return [razerReport(0x03, 0x0A, 0x01, [effect], txn)];
 }
-function stdBreathing(rgb, rgb2, txn) {
+function stdBreathing(rgb, txn) {
   const a = new Uint8Array(8);
   a[0] = 0x03;
-  if (anyRGB(rgb) && anyRGB(rgb2)) {
-    a[1] = 0x02; a[2] = rgb[0]; a[3] = rgb[1]; a[4] = rgb[2];
-    a[5] = rgb2[0]; a[6] = rgb2[1]; a[7] = rgb2[2];
-  } else if (anyRGB(rgb)) {
+  if (anyRGB(rgb)) {
     a[1] = 0x01; a[2] = rgb[0]; a[3] = rgb[1]; a[4] = rgb[2];
   } else {
     a[1] = 0x03;
   }
   return [razerReport(0x03, 0x0A, 0x08, a, txn)];
 }
-function stdWave(txn, direction) {
-  return [razerReport(0x03, 0x0A, 0x02, [0x01, direction], txn)];
+function stdWave(txn) {
+  return [razerReport(0x03, 0x0A, 0x02, [0x01, 0x01], txn)];                  // effect, direction
 }
 function stdReactive(rgb, txn, speed) {
   return [razerReport(0x03, 0x0A, 0x05, [0x02, speed, rgb[0], rgb[1], rgb[2]], txn)];
@@ -139,10 +133,10 @@ const FAMILY = { ext_static: "ext", std_static: "std", custom: "ext", logo: "log
 const SINGLE_LED = ["custom", "logo"];
 
 export function buildReports(method, action, rgb, txn, led, store = true, opts = {}) {
-  // Reports for one lighting action. opts: { rgb2, speed, direction }.
+  // Reports for one lighting action. opts.speed = raw byte from speedByte() (default per effect).
   if (!METHODS.includes(method)) throw new Error(`lighting method '${method}' not implemented`);
   const sv = store ? VARSTORE : NOSTORE, fam = FAMILY[method];
-  const speed = opts.speed || 0x02, direction = opts.direction || 0x01, rgb2 = opts.rgb2 || null;
+  const speed = opts.speed || 0x02;
   if (action === "static") return STATIC[method](rgb || [0, 0, 0], txn, led, sv);
   if (action === "off")
     return fam === "ext" ? extSimple(0x00, txn, led, sv) : fam === "std" ? stdSimple(0x00, txn) : logoOff(txn, led, sv);
@@ -150,12 +144,12 @@ export function buildReports(method, action, rgb, txn, led, store = true, opts =
     return fam === "ext" ? extSimple(0x03, txn, led, sv) : fam === "std" ? stdSimple(0x04, txn) : logoEffect(0x04, txn, led, sv);
   if (action === "breathing") {
     if (method === "custom") txn = 0xFF;               // Viper-Mini-class breathing
-    return fam === "ext" ? extBreathing(rgb, rgb2, txn, led, sv)
-         : fam === "std" ? stdBreathing(rgb, rgb2, txn) : logoEffect(0x02, txn, led, sv);
+    return fam === "ext" ? extBreathing(rgb, txn, led, sv)
+         : fam === "std" ? stdBreathing(rgb, txn) : logoEffect(0x02, txn, led, sv);
   }
   if (action === "wave") {
     if (SINGLE_LED.includes(method)) throw new Error("wave needs a multi-zone device; this one has a single LED");
-    return fam === "ext" ? extWave(txn, led, sv, direction) : stdWave(txn, direction);
+    return fam === "ext" ? extWave(txn, led, sv, opts.speed || WAVE_SPEED) : stdWave(txn);
   }
   if (action === "reactive") {
     if (SINGLE_LED.includes(method)) throw new Error("reactive needs a multi-zone device; this one has a single LED");
@@ -184,7 +178,7 @@ export function buildCustomFrame(method, rows, txn, led, store = true) {
   return reports;
 }
 
-// --- Kraken headset lighting (openrazer razerkraken_driver) -------------------
+// --- Kraken headset lighting ---------------------------------------------------
 // A different protocol from the 90-byte razer report: a 37-byte "request report"
 // (report id 0x04, no CRC) sent as a HID OUTPUT report to fixed RAM addresses.
 // WebHID carries the report id out-of-band, so `data` is the 36 bytes after it.
@@ -258,19 +252,6 @@ export function setPoll2Report(hz, txn) {
   const code = POLL_CODES2[hz | 0];
   if (code === undefined) throw new Error("polling rate must be 8000/4000/2000/1000/500/250/125");
   return [razerReport(0x00, 0x40, 0x02, [0x00, code], txn)];
-}
-
-// DPI stages — 0x04/0x06. stages = [[x,y], ...] (up to 5); active is 1-based.
-export function setDpiStagesReport(stages, active, txn) {
-  const n = stages.length;
-  const a = new Uint8Array(3 + n * 7);
-  a[0] = VARSTORE; a[1] = active; a[2] = n;
-  stages.forEach(([x, y], i) => {
-    x = Math.max(100, Math.min(30000, x | 0)); y = Math.max(100, Math.min(30000, y | 0));
-    const o = 3 + i * 7;
-    a[o] = i + 1; a[o + 1] = x >> 8; a[o + 2] = x & 0xFF; a[o + 3] = y >> 8; a[o + 4] = y & 0xFF;
-  });
-  return [razerReport(0x04, 0x06, 0x26, a, txn)];
 }
 
 // Scroll-wheel modes (mice) — free-spin/tactile, acceleration, smart-reel.

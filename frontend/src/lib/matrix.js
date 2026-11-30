@@ -1,4 +1,4 @@
-// GENERATED from openrazer daemon hardware defs — matrix dimensions + LED zones.
+// Matrix dimensions + LED zones per pid.
 // Plus small helpers with safe fallbacks. Single-LED ([1,1]) devices are absent
 // from MATRIX (use ZONES or a solid color instead).
 import { getDevice } from "./devices.js";
@@ -55,6 +55,8 @@ export const MATRIX = {
   0x0f17: { rows: 1, cols: 20 }, 0x0f19: { rows: 1, cols: 4 }, 0x0f1d: { rows: 1, cols: 8 },
   0x0f1f: { rows: 6, cols: 80 }, 0x0f20: { rows: 1, cols: 8 }, 0x0f21: { rows: 1, cols: 12 },
   0x0f26: { rows: 1, cols: 10 }, 0x0f2b: { rows: 1, cols: 15 },
+  0x00ac: { rows: 1, cols: 13 }, 0x00d8: { rows: 1, cols: 13 }, 0x00e2: { rows: 1, cols: 13 }, 0x00e3: { rows: 1, cols: 13 }, 0x00e7: { rows: 1, cols: 3 },
+  0x00e8: { rows: 1, cols: 3 }, 0x056b: { rows: 1, cols: 9 }, 0x056c: { rows: 1, cols: 9 }, 0x0587: { rows: 1, cols: 10 }, 0x0588: { rows: 1, cols: 10 },
 };
 
 const SCROLL = { id: 0x01, name: "Scroll wheel" }, LOGO = { id: 0x04, name: "Logo" };
@@ -78,16 +80,10 @@ export const ZONES = {
   0x00b0: [SCROLL, LOGO], 0x00cb: [SCROLL, LOGO], 0x00cc: [SCROLL, LOGO], 0x00cd: [SCROLL, LOGO],
 };
 
-// Returns { rows, cols, guess?, demo? } or null (single-LED → use zones/solid).
+// Returns { rows, cols, guess? } or null (single-LED / unknown model → use zones/solid).
 export function matrixFor(pid) {
-  if (pid != null && MATRIX[pid]) return MATRIX[pid];
-  const d = pid != null ? getDevice(pid) : null;
-  if (!d) return { rows: 6, cols: 22, demo: true };          // no device: show a demo grid
-  if (d.category === "keyboard") return { rows: 6, cols: 22, guess: true };
-  return null;                                                // mouse/other w/o known matrix
+  if (MATRIX[pid]) return MATRIX[pid];
+  return getDevice(pid)?.category === "keyboard" ? { rows: 6, cols: 22, guess: true } : null;
 }
 
-export function zonesFor(pid) {
-  if (pid != null) return ZONES[pid] || null;
-  return [SCROLL, LOGO, LEFT, RIGHT];   // demo (no device): preview the multi-zone mouse editor
-}
+export const zonesFor = (pid) => ZONES[pid] || null;

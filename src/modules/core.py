@@ -52,7 +52,7 @@ def connected_list():
     return out
 
 
-_HZ = {0x01: 1000, 0x02: 500, 0x08: 125}        # standard polling-rate codes (openrazer)
+_HZ = {0x01: 1000, 0x02: 500, 0x08: 125}        # standard polling-rate codes
 _READ_TXNS = (0xFF, 0x1F, 0x3F)                 # GET fallback order when the device's txn is unknown
 
 
@@ -65,11 +65,7 @@ def _dedup(seq):
 
 
 def _query(pid, make_request):
-    """Send a GET request and return the 90-byte reply with success status (0x02), or None.
-
-    Tries the device's own transaction id first, then common fallbacks -- a GET only
-    answers when the txn matches the device's bucket (0xff/0x1f/0x3f).
-    """
+    """GET request -> 90-byte success reply or None. Tries the device txn, then the common ones."""
     dev = drivers.get(pid)
     txns = _dedup(([dev.txn] if dev else []) + list(_READ_TXNS))
     for path in transport.control_paths(pid):
@@ -129,12 +125,34 @@ def read_status(pid):
             "serial": read_serial(pid)}
 
 
-def select_targets(selector=None):
-    """Resolve which device pids to act on from one -d value.
+def status_line(pid):
+    """One line of everything readable: Hz, DPI, battery, firmware, serial (+ Blade EC)."""
+    st = read_status(pid)
+    bits = []
+    if st['hz']:
+        bits.append(f"{st['hz']} Hz")
+    if st['dpi']:
+        bits.append(f"{st['dpi'][0]}x{st['dpi'][1]} dpi")
+    if st['battery'] is not None:
+        bits.append(f"battery {st['battery']}%" + (" (charging)" if st['charging'] else ""))
+    if st['firmware']:
+        bits.append(f"fw {st['firmware']}")
+    if st['serial']:
+        bits.append(f"sn {st['serial']}")
+    dev = drivers.get(pid)
+    if dev and "Blade" in dev.name:                  # laptop: also fan/perf/charge
+        bs = blade_status(pid)
+        if bs['perf']:
+            bits.append(f"perf {bs['perf']}")
+        if any(bs['fan']):
+            bits.append("fan " + "/".join(str(f) for f in bs['fan'] if f) + " rpm")
+        if bs['charge']:
+            bits.append(f"charge<={bs['charge']}%")
+    return "  ".join(bits) if bits else "no readable info"
 
-    selector: None=auto, 'all'=every connected, a list number ('2'), or a pid hex ('008a').
-    Auto-pick = the default device if present, else the sole connected one, else ask.
-    """
+
+def select_targets(selector=None):
+    """pids for one -d value: None=auto, 'all', a list number, or a pid hex."""
     devs = connected_list()
     conn = [d[0] for d in devs]
     if selector is None:
@@ -162,13 +180,13 @@ def select_targets(selector=None):
         raise SystemExit(f"bad -d {selector!r} (use a list number, a pid like 008a, or 'all')")
 
 
-def _meta(pid, method=None, txn=None, led=None):
+def _meta(pid, txn=None, led=None):
     """(method, txn, led, label) for a pid, honoring overrides; unknown -> custom/0x3f/0x00."""
     dev = drivers.get(pid)
     if dev:
-        return (method or dev.method, dev.txn if txn is None else txn,
+        return (dev.method, dev.txn if txn is None else txn,
                 dev.led if led is None else led, dev.name)
-    return (method or 'custom', 0x3F if txn is None else txn,
+    return ('custom', 0x3F if txn is None else txn,
             0x00 if led is None else led, f"unknown 1532:{pid:04x}")
 
 
@@ -194,12 +212,7 @@ def _send(pid, label, reports):
                  transport.set_feature, "collection rejected the report")
 
 
-# --- Kraken headset lighting -------------------------------------------------
-# Kraken RGB rides a different protocol than every other Razer device (37-byte
-# request report, no CRC, written to fixed RAM addresses -- see build_kraken).
-# (led_mode_addr, rgb_addr or None). None = Classic: on/off + spectrum, no color.
-# Addresses per openrazer: Kylie family (V2/TE/Ultimate/Kitty V2) vs Rainie (7.1
-# Chroma). The BlackShark V2 Pro (0555) is 'kraken' too but has no RGB -> absent.
+# Kraken (led_mode_addr, rgb_addr); rgb None = Classic (on/off + spectrum only).
 KRAKEN_LIGHTING = {
     0x0510: (0x172D, 0x1741), 0x0520: (0x172D, 0x1741),   # 7.1 V2, Tournament Ed. (Kylie)
     0x0527: (0x172D, 0x1741), 0x0560: (0x172D, 0x1741),   # Ultimate, Kitty V2 (Kylie)
@@ -209,11 +222,7 @@ KRAKEN_LIGHTING = {
 
 
 def _send_output(pid, label, reports):
-    """Write raw HID output reports (Kraken lighting), trying each output collection.
-
-    Windows enforces the collection's output-report length, so pad to it; a
-    length-matching collection is tried first (Linux hidraw takes raw bytes).
-    """
+    """Write Kraken output reports, padded to the collection length (Windows enforces it)."""
     targets = transport.output_targets(pid)
     n = len(reports[0])
     targets.sort(key=lambda t: 0 if t[1] in (None, n) else 1)   # exact-length / raw first
@@ -240,16 +249,14 @@ def _apply_kraken(pid, label, action, rgb):
     return label, "kraken"
 
 
-def apply(pid, action, rgb, save=True, method=None, txn=None, led=None, **opts):
+def apply(pid, action, rgb, save=True, txn=None, led=None, speed=None):
     """Run a lighting `action` on the device with this pid. Returns (label, method).
-
-    opts may carry rgb2 / speed / direction for breathing-dual / reactive / wave.
-    """
-    method, txn, led, label = _meta(pid, method, txn, led)
+    speed = raw wave/reactive/starlight byte (protocol.speed_byte)."""
+    method, txn, led, label = _meta(pid, txn, led)
     if method == "kraken":                        # different wire protocol -> its own path
         return _apply_kraken(pid, label, action, rgb)
     try:
-        reports = drivers.build(method, action, rgb, txn, led, save, **opts)
+        reports = drivers.build(method, action, rgb, txn, led, save, speed=speed)
     except NotImplementedError as e:
         raise SystemExit(f"{label}: {e}")
     _send(pid, label, reports)
@@ -293,13 +300,7 @@ def set_poll(pid, hz, txn=None):
     return label
 
 
-# --- analog keyboards: driver-mode toggle (Huntsman V2/V3 analog) ------------
-# On-device actuation-point setting is NOT exposed by the public protocol (no
-# open-source project has decoded that opcode), so we can't change the physical
-# actuation height -- Synapse remains the only way. What IS proven is the generic
-# "device mode" command that unlocks the raw analog value stream; `--analog on`
-# enables it for external analog tools. Heads up: driver mode stops the board from
-# typing normally until you run `--analog off`.
+# --- Huntsman analog driver mode (see protocol.set_device_mode)
 ANALOG_PIDS = frozenset({0x0266, 0x0282, 0x02a6, 0x02a7, 0x02b0, 0x02cf})
 
 
@@ -315,9 +316,7 @@ def set_analog_mode(pid, on, txn=None):
     return label
 
 
-# --- Razer Blade laptop: fan / performance / battery -------------------------
-# EC control via the keyboard MCU (txn 0x1f). Opcodes are MODEL/FIRMWARE-SPECIFIC
-# and verified only on Blade 16 2024 (1532:02b7); other Blades need --force.
+# --- Blade laptop: perf / charge / fan reads (verified on 02b7; others need --force)
 BLADE_VERIFIED = frozenset({0x02b7})
 _pr = drivers.protocol
 
@@ -400,17 +399,12 @@ def set_charge(pid, spec, force=False):
     return name, ("off" if not pct else pct)
 
 
-# --- headset on-device EQ (BlackShark V2 Pro) ---------------------------------
-# 64-byte "PA" packets on the vendor collection -- see protocol.py. The DSP is
-# on the headset, so this works with no driver/APO; verified on 1532:0555 only.
+# --- headset on-device EQ (verified on 0555)
 EQ_VERIFIED = frozenset({0x0555})
 
 
 def set_eq(pid, spec, force=False):
-    """Headset EQ: a preset name (flat/game/music/movie) or 10 comma gains -12..12.
-
-    Returns (label, bands).
-    """
+    """Headset EQ from a preset name or 10 comma gains -12..12. Returns (label, bands)."""
     import time
     dev = drivers.get(pid)
     name = dev.name if dev else f"unknown 1532:{pid:04x}"

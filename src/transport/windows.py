@@ -1,9 +1,4 @@
-"""Windows HID transport: find Razer collections and push feature reports.
-
-The only OS-specific code in the project. Pure stdlib ctypes against hid.dll +
-setupapi.dll -- no external libraries. The Razer control protocol rides on a HID
-feature report; this module finds the right collection and sends 90-byte reports.
-"""
+"""Windows transport: ctypes against hid.dll + setupapi.dll."""
 
 import sys
 
@@ -190,11 +185,7 @@ def set_feature(path, report):
 
 
 def write_output(path, data):
-    """WriteFile one raw HID output report (first byte = report id).
-
-    Used for the 64-byte headset-EQ packets -- those ride the interrupt OUT
-    pipe of the vendor collection, not a feature report.
-    """
+    """WriteFile one raw output report (first byte = report id)."""
     w = _winapi()
     c = w.ctypes
     w.kernel32.WriteFile.restype = w.wintypes.BOOL

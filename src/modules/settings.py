@@ -1,11 +1,5 @@
-"""settings.txt persistence + register the app to run at startup.
-
-settings.txt (one device per line, in docs/) records what to re-apply:
-    <pid_hex> <action> [colorhex]     e.g.  008a static ff1e00  |  008a spectrum
-
-`--startup apply` replays it (what the logon launcher runs); a normal run records
-the applied setting back into it so "set once" survives reboots.
-"""
+"""docs/settings.txt, profiles.txt, games.txt (aligned "name | pid | action | color" rows)
+and the run-at-logon launcher."""
 
 import os
 import sys
@@ -37,27 +31,18 @@ def path():
 
 
 def parse_row(s):
-    """(pid, action, rgb_or_None) from one table row, or None if it isn't one.
-
-    Accepts the aligned 'name | pid | action | color' table and the older
-    whitespace 'pid action color' form. The name column is informational.
-    """
+    """(pid, action, rgb_or_None) from a 'name | pid | action | color' row, else None."""
     from modules.core import parse_color
-    fields = [x.strip() for x in s.split('|')] if '|' in s else s.split()
-    pidtok = fields[1] if '|' in s else fields[0]   # name|pid|...  vs  pid ...
-    rest = fields[2:] if '|' in s else fields[1:]
+    f = [x.strip() for x in s.split('|')]
     try:
-        pid = int(pidtok, 16)
+        pid = int(f[1], 16)
     except (ValueError, IndexError):
         return None
-    action = rest[0] if rest and rest[0] else 'static'
-    coltok = rest[1] if len(rest) > 1 else '-'
-    rgb = None
-    if coltok and coltok != '-':
-        try:
-            rgb = parse_color(coltok)
-        except ValueError:
-            rgb = None
+    action = f[2] if len(f) > 2 and f[2] else 'static'
+    try:
+        rgb = parse_color(f[3]) if len(f) > 3 and f[3] not in ('', '-') else None
+    except ValueError:
+        rgb = None
     return (pid, action, rgb)
 
 
@@ -264,30 +249,20 @@ def _startup_vbs():
 
 
 def _make_vbs(exe, script):
-    """Hidden launcher (window style 0). A bare RazerRGB.vbs *directly* in the Startup
-    folder makes Task Manager show the entry as "RazerRGB" -- Startup-folder files are
-    labelled by filename, unlike shortcuts (which show their target program, e.g. pythonw)."""
+    """Hidden launcher. A bare .vbs (not a .lnk) so Task Manager labels it "RazerRGB"."""
     cmd = f'"{exe}" "{script}" --startup apply'
     with open(_startup_vbs(), 'w', encoding='utf-8') as f:
         f.write(f'CreateObject("Wscript.Shell").Run "{cmd.replace(chr(34), chr(34) * 2)}", 0, False\n')
 
 
 def install_startup():
-    """Run --startup apply at logon. Returns a status string. No admin needed.
-
-    Windows: a hidden RazerRGB.vbs in the user's Startup folder (shows in Task Manager
-    > Startup apps as "RazerRGB"). Linux: a ~/.config/autostart entry.
-    """
+    """Run --startup apply at logon (no admin): Startup-folder .vbs on Windows, autostart on Linux."""
     if not os.path.exists(path()):                 # seed: default device, brand color ff1e00
         save(drivers.DEFAULT_PID, 'static', (0xFF, 0x1E, 0x00))
     exe, script = _launcher()
     if sys.platform == 'win32':
         os.makedirs(_startup_dir(), exist_ok=True)
         _make_vbs(exe, script)
-        for old in (os.path.join(_startup_dir(), 'RazerRGB.lnk'),   # clean older iconed-shortcut bits
-                    _docs('logo.ico'), _docs('RazerRGB.vbs')):
-            if os.path.exists(old):
-                os.remove(old)
         return (f'installed Startup launcher (no admin):\n  {_startup_vbs()}\n'
                 f'  shows in Task Manager > Startup apps as "RazerRGB". Edit {path()}')
     if sys.platform.startswith('linux'):
@@ -303,14 +278,9 @@ def install_startup():
 
 
 def uninstall_startup():
-    if sys.platform == 'win32':
-        targets = [_startup_vbs(), os.path.join(_startup_dir(), 'RazerRGB.lnk'),
-                   _docs('logo.ico'), _docs('RazerRGB.vbs')]
-    else:
-        targets = [os.path.expanduser('~/.config/autostart/razer-rgb.desktop')]
-    removed = []
-    for t in targets:
-        if os.path.exists(t):
-            os.remove(t)
-            removed.append(t)
-    return "removed: " + ("; ".join(removed) if removed else "nothing was installed")
+    t = (_startup_vbs() if sys.platform == 'win32'
+         else os.path.expanduser('~/.config/autostart/razer-rgb.desktop'))
+    if not os.path.exists(t):
+        return "nothing was installed"
+    os.remove(t)
+    return f"removed {t}"

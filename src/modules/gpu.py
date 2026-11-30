@@ -1,15 +1,5 @@
-"""Laptop dGPU power control ("Eco") + honest GPU-MUX guidance.
-
-A true MUX / Advanced-Optimus display switch is NOT reachable from userland:
-NVIDIA only exposes it through its Control Panel (they've declined to add an
-API), and on pre-2023 Blades Synapse flips a firmware setting and reboots.
-What CAN be done portably is powering the dGPU off/on at the PnP level --
-the same "Eco mode" trick G-Helper-style tools use. Saves battery; needs admin.
-
-Windows: PowerShell PnP cmdlets with JSON output (locale-safe -- pnputil's
-text labels are localized). Linux: status via sysfs; switching is left to
-supergfxctl, which already does it properly.
-"""
+"""dGPU power (Eco) via PnP: PowerShell JSON on Windows (locale-safe), sysfs status on Linux.
+A display MUX switch is not reachable from userland (NVIDIA Control Panel / firmware only)."""
 
 import json
 import subprocess
