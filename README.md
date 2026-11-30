@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/logo.png" alt="open-razerkit logo" width="140" /></p>
+<p align="center"><a href="https://hamzayslmn.github.io/open-razerkit/"><img src="docs/logo.png" alt="open-razerkit logo, opens the browser version" width="140" /></a></p>
 
 <h1 align="center">open-razerkit</h1>
 

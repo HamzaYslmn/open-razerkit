@@ -24,6 +24,7 @@ export function indexByPid(list) {
 // from described fields, so that interface is left with nothing but protected mouse input
 // and WebHID hides it; the page only ever gets an interface without the control report.
 // Windows itself accepts the write (the CLI works). A page can't fix it.
+// Chrome bug: https://issues.chromium.org/issues/591906486
 const WINDOWS = /Windows/.test(navigator.userAgent);
 
 // Try each granted collection until one accepts every report; sendOne(dev, rep) does

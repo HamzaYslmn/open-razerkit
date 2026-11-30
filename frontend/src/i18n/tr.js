@@ -109,6 +109,6 @@ export const TR = {
   fxStatic: "Sabit", fxStaticSub: "tek renk", fxStaticTip: "Işıklar tek renkte sabit yanar.",
   cat_mouse: "fare", cat_keyboard: "klavye", cat_headset: "kulaklık", cat_accessory: "aksesuar", catUnknown: "model bilinmiyor",
   blockedTitle: "Tarayıcı bu cihazı kontrol edemiyor",
-  blockedBody: "Windows'ta Chrome bu cihazın kontrol raporunu göremediği için ona komut göndermiyor. Bu Chrome'un bir sınırı, cihazında sorun yok. Ücretsiz <a href='https://github.com/HamzaYslmn/open-razerkit' class='text-emerald-400 hover:underline'>masaüstü uygulaması</a> bu cihazla çalışır.",
+  blockedBody: "Windows'ta Chrome bu cihazın kontrol raporunu göremediği için ona komut göndermiyor. Bu Chrome'un bir sınırı, cihazında sorun yok. Ücretsiz <a href='https://github.com/HamzaYslmn/open-razerkit' class='text-emerald-400 hover:underline'>masaüstü uygulaması</a> bu cihazla çalışır (<a href='https://issues.chromium.org/issues/591906486' class='text-emerald-400 hover:underline'>Chrome hata kaydı</a>).",
   blockedShort: "Bu cihaz tarayıcıdan kontrol edilemiyor.",
 };
